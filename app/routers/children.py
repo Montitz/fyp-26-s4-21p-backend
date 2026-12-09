@@ -36,9 +36,9 @@ def meta(parent: CurrentParent) -> dict:
         ],
         "avatars": ["🦄", "🚀", "🐼", "🦊", "🐨", "🐳", "🦕", "🌈", "⚽", "🎨", "🐣", "🧸"],
         "depth_options": [
-            {"value": 1, "label": "Strict", "description": "Only items inside the child's age band"},
-            {"value": 2, "label": "Balanced", "description": "Age band plus two neighbouring years"},
-            {"value": 3, "label": "Explorer", "description": "A wider age window for confident readers"},
+            {"value": 1, "label": "Strict", "description": "Only items that include the child's age"},
+            {"value": 2, "label": "Balanced", "description": "Items within 1 year either side of the child's age"},
+            {"value": 3, "label": "Explorer", "description": "Items within 2 years either side of the child's age, for confident readers"},
         ],
     }
 

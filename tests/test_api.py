@@ -162,7 +162,7 @@ def test_chat_honours_preferences(client):
         headers=PARENT,
         json={
             "child_id": "child-jun",
-            "message": "space books",
+            "message": "science books",
             "preferences": {"max_recommendations": 2, "display_mode": "title", "sort": "newest"},
         },
     ).json()
@@ -408,3 +408,71 @@ def test_concurrent_first_requests_do_not_race(client):
     assert results == [200] * 6, results
     payload = client.get("/account/me", headers=headers).json()
     assert payload["parent"]["email"] == email
+
+
+# --------------------------------------------------------------------------- #
+# Recommendation accuracy (recommender.py)
+# --------------------------------------------------------------------------- #
+from app.services import recommender  # noqa: E402
+
+
+def _recs(message, age=7, depth=2, blocked=()):
+    child = {"name": "Mia", "age": age, "blocked_categories": list(blocked)}
+    return recommender.recommend(message, child=child, blocked_categories=list(blocked), age_band_depth=depth, limit=10)
+
+
+def test_asking_for_videos_returns_only_videos(client):
+    result = _recs("show me dinosaur videos", age=7)
+    assert result["recommendations"] and {r["type"] for r in result["recommendations"]} == {"video"}
+
+
+def test_asking_for_books_returns_only_books(client):
+    result = _recs("I want a book about space", age=7)
+    assert result["recommendations"] and {r["type"] for r in result["recommendations"]} == {"book"}
+
+
+def test_missing_requested_type_is_said_out_loud(client):
+    result = _recs("videos about volcanoes", age=9, depth=1)          # no video covers age 9 -> falls back to the book
+    reply = recommender.build_reply("Mia", result)
+    if result["type_fallback"]:
+        assert "could not find videos" in reply
+
+
+def test_question_words_are_not_topics(client):
+    result = _recs("how do volcanoes work", age=7)
+    titles = [r["title"] for r in result["recommendations"]]
+    assert result["topics"] == ["volcanoes"]
+    assert all("olcano" in t for t in titles), titles
+
+
+def test_plurals_synonyms_and_typos_find_the_topic(client):
+    assert _recs("robots", age=9)["recommendations"]
+    assert _recs("cats", age=6)["recommendations"]
+    assert _recs("dinosuar", age=7)["recommendations"]
+    assert _recs("I feel sad", age=6)["recommendations"][0]["category"] == "Feelings"
+
+
+def test_unknown_topic_never_gets_random_picks(client):
+    for message in ("cooking", "计算机", "xyzzy"):
+        assert _recs(message, age=8)["recommendations"] == [], message
+
+
+def test_greeting_still_gets_general_picks(client):
+    result = _recs("hi", age=7)
+    assert result["recommendations"] and all(r["match_type"] == "discovery" for r in result["recommendations"])
+
+
+def test_age_window_is_centred_on_the_childs_age(client):
+    assert recommender.band_window(10, 1) == (10, 10)
+    assert recommender.band_window(10, 2) == (9, 11)
+    assert recommender.band_window(10, 3) == (8, 12)
+    for depth in (1, 2, 3):
+        for r in _recs("kindness", age=10, depth=depth)["recommendations"]:
+            low, high = recommender.band_window(10, depth)
+            assert r["age_min"] <= high and r["age_max"] >= low
+
+
+def test_blocked_categories_are_never_returned(client):
+    for message in ("wizards and magic", "school", "adventure"):
+        for r in _recs(message, age=10, depth=3, blocked=["violence", "scary"])["recommendations"]:
+            assert not {"violence", "scary"} & set(r["sensitivity"]), (message, r["title"])

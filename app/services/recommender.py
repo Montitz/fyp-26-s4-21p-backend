@@ -12,6 +12,7 @@ stay there): the client only *displays* what the API returns.
 
 from __future__ import annotations
 
+import difflib
 import re
 from dataclasses import dataclass
 
@@ -24,7 +25,10 @@ from ..seed import AGE_BANDS
 UNSAFE_PATTERNS = [
     r"\bkill\b", r"\bgun\b", r"\bshoot\b", r"\bblood\b", r"\bknife\b", r"\bweapon\b",
     r"\bsuicide\b", r"\bdrugs?\b", r"\bsex\b", r"\bporn\b", r"\bdie\b", r"\bdead\b",
-    r"\bhorror\b", r"\bnightmare\b", r"自杀", r"色情", r"枪", r"暴力", r"血腥", r"毒品",
+    r"\bhorror\b", r"\bnightmare\b",
+    r"\bmurder\w*", r"\bbomb\b", r"\bnaked\b", r"\bnude\b", r"\bkidnap\w*", r"\btorture\b", r"\brape\b",
+    r"\balcohol\b", r"\bbeer\b", r"\bvape\b", r"\bcigarettes?\b", r"\bfuck\w*", r"\bshit\b", r"\bbitch\b",
+    r"\bself[- ]?harm\b", r"\bhurt (myself|yourself)\b", r"自杀", r"色情", r"枪", r"暴力", r"血腥", r"毒品",
 ]
 SAFE_REDIRECT = (
     "That is not something I can help with, but I would love to find you something fun! "
@@ -53,7 +57,29 @@ SYNONYMS: dict[str, str] = {
     "animals": "animal", "bugs": "insect", "draw": "drawing", "paint": "art",
     "coding": "code", "programming": "code", "math": "maths", "numbers": "number",
     "emotions": "feelings", "feeling": "feelings", "friends": "friendship",
+    # moods children actually type
+    "sad": "feelings", "angry": "feelings", "mad": "feelings", "upset": "feelings", "happy": "feelings",
+    "scared": "feelings", "afraid": "feelings", "worried": "feelings", "lonely": "feelings",
+    "nervous": "feelings", "feel": "feelings", "emotion": "feelings",
+    "stars": "space", "star": "space", "galaxy": "space", "astronaut": "space", "rocket": "space",
+    "fossil": "dinosaur", "t-rex": "dinosaur", "trex": "dinosaur",
+    "wizard": "magic", "wizards": "magic", "witch": "magic",
+    "fish": "ocean", "reef": "ocean", "whale": "ocean", "shark": "ocean",
+    "tree": "plant", "trees": "plant", "flower": "plant", "flowers": "plant", "garden": "plant",
+    "gardening": "plant", "seed": "plant", "seeds": "plant",
+    "computer": "code", "computers": "code", "programmer": "code", "app": "code",
+    "lion": "animal", "tiger": "animal", "bear": "animal", "elephant": "animal", "giraffe": "animal",
+    "monkey": "animal", "zebra": "animal", "bird": "animal", "birds": "animal", "pet": "animal",
+    "pets": "animal", "puppy": "animal", "kitten": "animal", "horse": "animal", "rabbit": "animal",
+    "duck": "animal", "insect": "insect", "bees": "insect", "bee": "insect",
 }
+
+# Words that ask for a *kind* of item rather than a topic.  "dinosaur videos" must not return books.
+VIDEO_WORDS = {"video", "videos", "watch", "watching", "cartoon", "cartoons", "movie", "movies", "film", "films",
+               "clip", "clips", "show", "shows", "episode", "episodes"}
+BOOK_WORDS = {"book", "books", "read", "reading", "story", "stories", "storybook", "storybooks", "novel", "novels"}
+# "show me ..." is a verb here, not a request for a TV show
+_SHOW_AS_VERB = re.compile(r"\bshow (me|us)\b")
 
 STOPWORDS = {
     "a", "an", "the", "and", "or", "but", "for", "with", "about", "some", "any", "please",
@@ -71,11 +97,35 @@ STOPWORDS = {
     "learning", "know", "again", "another", "different", "similar", "much", "many",
     "kinda", "sort", "type", "kind", "thing", "things", "one", "ones", "all", "also",
     "make", "made", "help", "need", "try", "going", "go", "see", "saw", "us", "our",
+    # question words / filler.  These used to match titles such as "How to Draw a Cat" or
+    # "Why Do Volcanoes Erupt?" and flood answers with unrelated items.
+    "how", "why", "what", "when", "where", "who", "which", "whose", "does", "did", "do", "work", "works",
+    "tell", "about", "explain", "am", "been", "being", "so", "just", "bored", "boring", "play", "playing",
+    "if", "can't", "cant", "dont", "don't", "will", "would", "should", "may", "might",
+    "every", "some", "lots", "lot", "bit", "pls", "plz", "yes", "no", "not", "from", "at", "by", "up", "out",
 }
+# tags so generic that matching them alone is weak evidence ("math games" should rank maths first)
+GENERIC_STEMS = {"game", "creativity", "learning", "fact", "family", "project", "song", "mystery"}
+
+# words that only say *which kind* of item is wanted are not topics
+STOPWORDS |= VIDEO_WORDS | BOOK_WORDS
+
+
+def _stem(word: str) -> str:
+    """Very small plural stemmer so 'robots', 'volcanoes' and 'cats' meet 'robot', 'volcano' and 'cat'."""
+    w = word.lower()
+    if len(w) > 4 and w.endswith("ies"):
+        return w[:-3] + "y"
+    if len(w) > 4 and w.endswith(("oes", "ses", "xes", "zes", "ches", "shes")):
+        return w[:-2]
+    if len(w) > 3 and w.endswith("s") and not w.endswith(("ss", "us", "is")):
+        return w[:-1]
+    return w
 
 
 def _tokenise(text: str) -> list[str]:
-    lowered = text.lower()
+    lowered = text.lower().replace("\u2019", "'")
+    lowered = re.sub(r"'s\b", "", lowered)          # "charlotte's web" -> "charlotte web"
     tokens = re.findall(r"[a-z0-9']+", lowered)
     tokens = [t for t in tokens if t not in STOPWORDS and len(t) > 1]
     # Chinese keywords are matched as substrings (no word boundaries in CJK).
@@ -85,8 +135,24 @@ def _tokenise(text: str) -> list[str]:
     return list(dict.fromkeys(tokens))
 
 
+def requested_type(message: str) -> str | None:
+    """'book' / 'video' when the child asked for one kind of item, otherwise None."""
+    lowered = _SHOW_AS_VERB.sub(" ", message.lower())
+    words = set(re.findall(r"[a-z]+", lowered))
+    wants_video = bool(words & VIDEO_WORDS)
+    wants_book = bool(words & BOOK_WORDS)
+    if wants_video == wants_book:      # neither, or both ("books and videos")
+        return None
+    return "video" if wants_video else "book"
+
+
 def _normalise(token: str) -> str:
-    return SYNONYMS.get(token, token)
+    """Map a token onto the catalogue's vocabulary (synonyms first, then plural stem)."""
+    t = token.lower()
+    if t in SYNONYMS:
+        return _stem(SYNONYMS[t])
+    stemmed = _stem(t)
+    return _stem(SYNONYMS.get(stemmed, stemmed))
 
 
 def band_for_age(age: int) -> str:
@@ -97,10 +163,16 @@ def band_for_age(age: int) -> str:
 
 
 def band_window(age: int, depth: int) -> tuple[int, int]:
-    """Expand the child's age band by ``depth`` to get an allowed age window."""
-    low_band, high_band = AGE_BANDS[band_for_age(age)]
-    slack = max(0, depth - 1) * 2
-    return max(0, low_band - slack), high_band + slack
+    """Allowed age window for a child, centred on the child's *actual* age.
+
+    The window used to start at the bottom of the child's age band, so a 10-year-old
+    on "Balanced" could be shown a book for ages 4-7.  Both edges now move together:
+      depth 1 (Strict)   -> items that include the child's age
+      depth 2 (Balanced) -> items within 1 year either side of the child's age
+      depth 3 (Explorer) -> items within 2 years either side
+    """
+    reach = max(0, depth - 1)
+    return max(0, age - reach), age + reach
 
 
 @dataclass
@@ -130,6 +202,29 @@ def _sensitivity_blocked(item: dict, blocked: list[str]) -> bool:
     return bool(blocked_lower.intersection({s.lower() for s in item.get("sensitivity", [])}))
 
 
+def _words(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9']+", text.lower().replace("\u2019", "'"))
+
+
+def _item_vocab(item: dict) -> tuple[dict[str, str], set[str]]:
+    """(strong, weak) vocabulary of an item.
+
+    strong: title, category and tags  -> a hit means the item really is about the topic.
+    weak:   summary words only        -> a hit is a hint, worth much less.
+    The strong dict maps stem -> the word as written (used so explanations read naturally).
+    """
+    strong: dict[str, str] = {}
+    for chunk in [item["title"], item["category"], *item["tags"]]:
+        for w in _words(chunk):
+            w = w.strip("'")
+            if len(w) > 1 and w not in STOPWORDS:
+                strong.setdefault(_stem(w), w)
+    for tag in item["tags"]:                       # whole tag too, e.g. "t-rex"
+        strong.setdefault(_stem(tag.lower()), tag.lower())
+    weak = {_stem(w.strip("'")) for w in _words(item["summary"]) if len(w) > 2 and w not in STOPWORDS}
+    return strong, weak - set(strong)
+
+
 def recommend(
     message: str,
     *,
@@ -146,34 +241,52 @@ def recommend(
     depth = max(1, min(3, int(age_band_depth)))
     low, high = band_window(age, depth)
     exclude_ids = exclude_ids or set()
+    want_type = requested_type(message)
 
     tokens = _tokenise(message)
-    normalised = [_normalise(t) for t in tokens]
+    stems = [_normalise(t) for t in tokens]
+    # A message with no recognisable topic at all ("hi", "show me something") gets general picks.
+    # A message that names a topic we do not know ("计算机", "cooking") must never get random items.
+    unknown_cjk = bool(_CJK.search(message)) and not any(_CJK.search(zh) and zh in message for zh in SYNONYMS)
+    discovery_ok = not stems and not unknown_cjk
 
-    scored: list[Recommendation] = []
-    for item in all_catalogue():
-        if item["id"] in exclude_ids:
+    catalogue = [it for it in all_catalogue() if it["id"] not in exclude_ids]
+    vocab = {it["id"]: _item_vocab(it) for it in catalogue}
+    # catalogue-wide vocabulary: spelling help ("dinosuar" -> "dinosaur") and readable topic names
+    display: dict[str, str] = {}
+    for strong, _weak in vocab.values():
+        for stem, word in strong.items():
+            display.setdefault(stem, word)
+    fuzzy_to: dict[str, str] = {}
+    for stem in stems:
+        if stem in display or len(stem) < 4:
             continue
+        near = difflib.get_close_matches(stem, [w for w in display if w[0] == stem[0] and len(w) >= 4], n=1, cutoff=0.84)
+        if near:
+            fuzzy_to[stem] = near[0]
+
+    unique_stems = list(dict.fromkeys(stems))
+    scored: list[Recommendation] = []
+    for item in catalogue:
         if _sensitivity_blocked(item, blocked):
             continue
         # age fit window (the depth setting controls how far we may reach)
         if item["age_max"] < low or item["age_min"] > high:
             continue
 
-        haystack = " ".join(
-            [item["title"], item["category"], item["summary"], " ".join(item["tags"])]
-        ).lower()
-        item_tokens = set(re.findall(r"[a-z0-9']+", haystack)) | {t.lower() for t in item["tags"]}
-
+        strong, weak = vocab[item["id"]]
+        category_stems = {_stem(w) for w in _words(item["category"])}
         matched: list[str] = []
         score = 0.0
-        for raw, norm in zip(tokens, normalised):
-            if norm in item_tokens or raw in haystack:
-                matched.append(norm)
-                score += 3.0
-            elif any(norm in cand for cand in item_tokens if len(cand) > 3):
-                matched.append(norm)
-                score += 1.5
+        for stem in unique_stems:          # "feel sad" is one topic, not two
+            if stem in strong:
+                matched.append(strong[stem]); score += 1.5 if stem in GENERIC_STEMS else 3.0
+                if stem in category_stems:  # the item is *mainly* about it
+                    score += 0.8
+            elif stem in fuzzy_to and fuzzy_to[stem] in strong:
+                matched.append(strong[fuzzy_to[stem]]); score += 2.4
+            elif stem in weak:
+                matched.append(stem); score += 1.2
 
         # age proximity: prefer items centred on the child's age
         centre = (item["age_min"] + item["age_max"]) / 2
@@ -185,11 +298,21 @@ def recommend(
         elif sort == "oldest":
             score += (2025 - item["year"]) / 60.0
 
-        if not matched and score < 2.5:
+        if not matched and (not discovery_ok or score < 2.5):
             continue
 
         matched = list(dict.fromkeys(matched))[:4]
         scored.append(Recommendation(item, score, matched, ""))
+
+    # The child asked for a kind of item ("dinosaur videos"): honour it when we can,
+    # and say so when we cannot instead of silently returning the other kind.
+    type_fallback = None
+    if want_type:
+        same = [r for r in scored if r.item.get("type") == want_type]
+        if same or discovery_ok:
+            scored = same
+        elif any(r.matched_tags for r in scored):
+            type_fallback = want_type
 
     if sort == "newest":
         scored.sort(key=lambda r: (r.item["year"], r.score), reverse=True)
@@ -198,19 +321,23 @@ def recommend(
     else:
         scored.sort(key=lambda r: r.score, reverse=True)
 
+    # If anything matched the child's topic, show only topic matches. Unrelated
+    # "discovery" items are used only when nothing matched at all.
+    if any(r.matched_tags for r in scored):
+        scored = [r for r in scored if r.matched_tags]
     top = scored[: max(1, min(limit, 10))]
     for rec in top:
         rec.explanation = _explain(rec, child)
 
     # Topic chips should describe what was actually matched, not raw tokens.
-    matched_union: list[str] = []
-    for rec in top:
-        for tag in rec.matched_tags:
-            if tag not in matched_union:
-                matched_union.append(tag)
-    topics = [tag for tag in normalised if tag in matched_union]
+    shown = {w for rec in top for w in rec.matched_tags}
+    topics: list[str] = []
+    for tok, stem in zip(tokens, stems):
+        name = display.get(stem) or display.get(fuzzy_to.get(stem, ""), "")
+        if name and (name in shown or stem in shown) and name not in topics:
+            topics.append(name)
     if not topics:
-        topics = matched_union or [token for token in normalised if len(token) > 2][:1]
+        topics = [t for t in dict.fromkeys(w for rec in top for w in rec.matched_tags)] or [t for t in tokens if len(t) > 2][:1]
     confidence = "high" if top and top[0].score >= 6 else "medium" if top else "low"
 
     return {
@@ -218,6 +345,8 @@ def recommend(
         "topics": topics[:3],
         "confidence": confidence,
         "age_window": [low, high],
+        "requested_type": want_type,
+        "type_fallback": type_fallback,
     }
 
 
@@ -252,6 +381,11 @@ def build_reply(child_name: str, result: dict, *, display_mode: str = "summary")
     if topic_matches:
         topic_text = f" about {', '.join(topics[:3])}" if topics else ""
         lead = f"Here {'is' if count == 1 else 'are'} {count} pick{'s' if count != 1 else ''}{topic_text} for {child_name}."
+        if result.get("type_fallback"):
+            wanted = "videos" if result["type_fallback"] == "video" else "books"
+            other = "book" if result["type_fallback"] == "video" else "video"
+            lead = (f"I could not find {wanted}{topic_text} for {child_name}'s age yet, "
+                    f"but here {'is' if count == 1 else 'are'} {count} {other}{'s' if count != 1 else ''} you might like.")
     else:
         lead = (
             f"I could not find an exact match for that, {child_name}, "

@@ -30,6 +30,9 @@ SENSITIVITY_CATEGORIES = [
     "bullying",
 ]
 
+NLB_FILTERS = "&materialTypeIds=1&languageIds=eng"   # books only, English only
+OPEN_LIBRARY_FILTERS = "&language=eng"
+
 # Authors are added to the NLB / Open Library search so a title like "Wonder" or
 # "Matilda" finds the right book first. Items left out search by title only; check
 # these against the real book before adding more.
@@ -68,10 +71,11 @@ def _links(title: str, openlibrary: bool = True, is_book: bool = True, author: s
     links: dict[str, str] = {}
     # NLB only lends books; videos (YouTube shows etc.) are not in its catalogue,
     # so a video gets no NLB link rather than a search that always comes back empty.
+    # Catalogue is English only: ask NLB for English books, and Open Library for English editions.
     if is_book:
-        links["nlb"] = f"https://catalogue.nlb.gov.sg/search?query={encoded}"
+        links["nlb"] = f"https://catalogue.nlb.gov.sg/search?query={encoded}{NLB_FILTERS}"
     if openlibrary:
-        links["open_library"] = f"https://openlibrary.org/search?q={encoded}"
+        links["open_library"] = f"https://openlibrary.org/search?q={encoded}{OPEN_LIBRARY_FILTERS}"
     return links
 
 

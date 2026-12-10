@@ -30,8 +30,41 @@ SENSITIVITY_CATEGORIES = [
     "bullying",
 ]
 
-def _links(title: str, openlibrary: bool = True, is_book: bool = True) -> dict[str, str]:
-    encoded = quote(title)
+# Authors are added to the NLB / Open Library search so a title like "Wonder" or
+# "Matilda" finds the right book first. Items left out search by title only; check
+# these against the real book before adding more.
+AUTHORS: dict[str, str] = {
+    "bk-hungry-caterpillar": "Eric Carle",
+    "bk-goodnight-moon": "Margaret Wise Brown",
+    "bk-wild-things": "Maurice Sendak",
+    "bk-gruffalo": "Julia Donaldson",
+    "bk-look-inside-space": "Rob Lloyd Jones",
+    "bk-ada-twist": "Andrea Beaty",
+    "bk-crayons-quit": "Drew Daywalt",
+    "bk-charlottes-web": "E. B. White",
+    "bk-matilda": "Roald Dahl",
+    "bk-wild-robot": "Peter Brown",
+    "bk-wonder": "R. J. Palacio",
+    "bk-percy-jackson": "Rick Riordan",
+    "bk-harry-potter-1": "J. K. Rowling",
+    "bk-boy-harnessed-wind": "William Kamkwamba",
+    "bk-volcanoes-ng": "Anne Schreiber",
+    "bk-trees-community": "Charlotte Guillain",
+    "bk-narnia-lion-witch": "C. S. Lewis",
+    "bk-one-and-only-ivan": "Katherine Applegate",
+    "bk-frog-toad-friends": "Arnold Lobel",
+    "bk-winn-dixie": "Kate DiCamillo",
+    "bk-astrophysics-young": "Neil deGrasse Tyson",
+    "bk-sir-cumference": "Cindy Neuschwander",
+    "bk-number-devil": "Hans Magnus Enzensberger",
+    "bk-hatchet": "Gary Paulsen",
+    "bk-my-side-mountain": "Jean Craighead George",
+    "bk-draw-50-animals": "Lee J. Ames",
+}
+
+
+def _links(title: str, openlibrary: bool = True, is_book: bool = True, author: str = "") -> dict[str, str]:
+    encoded = quote(f"{title} {author}".strip())
     links: dict[str, str] = {}
     # NLB only lends books; videos (YouTube shows etc.) are not in its catalogue,
     # so a video gets no NLB link rather than a search that always comes back empty.
@@ -75,7 +108,7 @@ def _item(
         "sensitivity": sensitivity or [],
         "popularity": popularity,
         "cover_emoji": emoji,
-        "external_links": _links(title, openlibrary, is_book=(type == "book")),
+        "external_links": _links(title, openlibrary, is_book=(type == "book"), author=AUTHORS.get(id, "")),
     }
 
 

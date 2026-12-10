@@ -271,24 +271,37 @@ def _seed_catalogue() -> None:
 
 
 def _drop_generated_video_nlb_links() -> None:
-    """One-off clean-up of generated NLB links.
+    """One-off clean-up of generated NLB / Open Library links.
 
     * Videos never get an NLB link (NLB only lends books).
-    * Older seeds used ``search?q=``; NLB's catalogue search takes ``search?query=``.
+    * Older seeds used ``search?q=`` for NLB; its catalogue search takes ``search?query=``.
+    * Links that are still the auto-generated title-only search are replaced by the
+      current ones (title + author). Links an admin edited are left alone.
     """
-    old_prefix = "https://catalogue.nlb.gov.sg/search?q="
-    new_prefix = "https://catalogue.nlb.gov.sg/search?query="
+    from .seed import CATALOGUE, _links  # local import: seed already imports nothing from db
+
+    nlb_q = "https://catalogue.nlb.gov.sg/search?q="
+    nlb_query = "https://catalogue.nlb.gov.sg/search?query="
+    current = {item["id"]: item for item in CATALOGUE}
     with get_conn() as conn:
-        for row in conn.execute("SELECT id, type, external_links FROM catalogue").fetchall():
+        for row in conn.execute("SELECT id, title, type, external_links FROM catalogue").fetchall():
             links = _json_load(row["external_links"], {})
-            nlb = str(links.get("nlb", ""))
-            if not nlb.startswith((old_prefix, new_prefix)):
-                continue
+            before = dict(links)
             if row["type"] == "video":
-                links.pop("nlb")
+                links.pop("nlb", None)
             else:
-                links["nlb"] = new_prefix + nlb[len(old_prefix):] if nlb.startswith(old_prefix) else nlb
-            conn.execute("UPDATE catalogue SET external_links = ? WHERE id = ?", (json.dumps(links), row["id"]))
+                nlb = str(links.get("nlb", ""))
+                if nlb.startswith(nlb_q):
+                    links["nlb"] = nlb_query + nlb[len(nlb_q):]
+                item = current.get(row["id"])
+                if item is not None:
+                    title_only = _links(row["title"], True, True)  # what older seeds generated
+                    if links.get("nlb") == title_only.get("nlb") and item["external_links"].get("nlb"):
+                        links["nlb"] = item["external_links"]["nlb"]
+                    if links.get("open_library") == title_only.get("open_library") and item["external_links"].get("open_library"):
+                        links["open_library"] = item["external_links"]["open_library"]
+            if links != before:
+                conn.execute("UPDATE catalogue SET external_links = ? WHERE id = ?", (json.dumps(links), row["id"]))
 
 
 def _seed_demo() -> None:

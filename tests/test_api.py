@@ -482,7 +482,9 @@ def test_book_links_search_title_and_author_and_videos_have_no_nlb_link():
     from app.seed import CATALOGUE
 
     by_id = {item["id"]: item for item in CATALOGUE}
-    assert by_id["bk-matilda"]["external_links"]["nlb"].endswith("search?query=Matilda%20Roald%20Dahl")
-    assert by_id["bk-matilda"]["external_links"]["open_library"].endswith("search?q=Matilda%20Roald%20Dahl")
+    nlb = by_id["bk-matilda"]["external_links"]["nlb"]
+    assert "search?query=Matilda%20Roald%20Dahl" in nlb and "languageIds=eng" in nlb and "materialTypeIds=1" in nlb
+    open_library = by_id["bk-matilda"]["external_links"]["open_library"]
+    assert "search?q=Matilda%20Roald%20Dahl" in open_library and "language=eng" in open_library
     assert all("nlb" not in item["external_links"] for item in CATALOGUE if item["type"] == "video")
     assert all("?q=" not in item["external_links"].get("nlb", "") for item in CATALOGUE)

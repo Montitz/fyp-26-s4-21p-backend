@@ -275,13 +275,17 @@ def _drop_generated_video_nlb_links() -> None:
 
     * Videos never get an NLB link (NLB only lends books).
     * Older seeds used ``search?q=`` for NLB; its catalogue search takes ``search?query=``.
-    * Links that are still the auto-generated title-only search are replaced by the
-      current ones (title + author). Links an admin edited are left alone.
+    * Links that are still an auto-generated search from an earlier seed (title only, or
+      title + author) are replaced by the current ones (books only, English only).
+      Links an admin edited by hand are left alone.
     """
-    from .seed import CATALOGUE, _links  # local import: seed already imports nothing from db
+    from urllib.parse import quote
+
+    from .seed import AUTHORS, CATALOGUE
 
     nlb_q = "https://catalogue.nlb.gov.sg/search?q="
     nlb_query = "https://catalogue.nlb.gov.sg/search?query="
+    ol_q = "https://openlibrary.org/search?q="
     current = {item["id"]: item for item in CATALOGUE}
     with get_conn() as conn:
         for row in conn.execute("SELECT id, title, type, external_links FROM catalogue").fetchall():
@@ -295,11 +299,15 @@ def _drop_generated_video_nlb_links() -> None:
                     links["nlb"] = nlb_query + nlb[len(nlb_q):]
                 item = current.get(row["id"])
                 if item is not None:
-                    title_only = _links(row["title"], True, True)  # what older seeds generated
-                    if links.get("nlb") == title_only.get("nlb") and item["external_links"].get("nlb"):
-                        links["nlb"] = item["external_links"]["nlb"]
-                    if links.get("open_library") == title_only.get("open_library") and item["external_links"].get("open_library"):
-                        links["open_library"] = item["external_links"]["open_library"]
+                    title = quote(row["title"])
+                    both = quote(f"{row['title']} {AUTHORS.get(row['id'], '')}".strip())
+                    generated_nlb = {nlb_query + title, nlb_query + both}
+                    generated_ol = {ol_q + title, ol_q + both}
+                    new_links = item["external_links"]
+                    if links.get("nlb") in generated_nlb and new_links.get("nlb"):
+                        links["nlb"] = new_links["nlb"]
+                    if links.get("open_library") in generated_ol and new_links.get("open_library"):
+                        links["open_library"] = new_links["open_library"]
             if links != before:
                 conn.execute("UPDATE catalogue SET external_links = ? WHERE id = ?", (json.dumps(links), row["id"]))
 

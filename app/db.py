@@ -242,6 +242,7 @@ def init_db() -> None:
     with get_conn() as conn:
         conn.executescript(SCHEMA)
     _seed_catalogue()
+    _drop_generated_video_nlb_links()
     if settings.seed_demo_data:
         _seed_demo()
 
@@ -267,6 +268,27 @@ def _seed_catalogue() -> None:
                     stamp, stamp,
                 ),
             )
+
+
+def _drop_generated_video_nlb_links() -> None:
+    """One-off clean-up of generated NLB links.
+
+    * Videos never get an NLB link (NLB only lends books).
+    * Older seeds used ``search?q=``; NLB's catalogue search takes ``search?query=``.
+    """
+    old_prefix = "https://catalogue.nlb.gov.sg/search?q="
+    new_prefix = "https://catalogue.nlb.gov.sg/search?query="
+    with get_conn() as conn:
+        for row in conn.execute("SELECT id, type, external_links FROM catalogue").fetchall():
+            links = _json_load(row["external_links"], {})
+            nlb = str(links.get("nlb", ""))
+            if not nlb.startswith((old_prefix, new_prefix)):
+                continue
+            if row["type"] == "video":
+                links.pop("nlb")
+            else:
+                links["nlb"] = new_prefix + nlb[len(old_prefix):] if nlb.startswith(old_prefix) else nlb
+            conn.execute("UPDATE catalogue SET external_links = ? WHERE id = ?", (json.dumps(links), row["id"]))
 
 
 def _seed_demo() -> None:

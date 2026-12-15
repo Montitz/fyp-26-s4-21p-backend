@@ -613,3 +613,76 @@ def test_demo_data_has_a_few_blocked_requests_for_a_fresh_dashboard():
 
     blocked = [e for e in build_demo_events() if e["kind"] == "safety_block"]
     assert blocked and all(recommender.unsafe_category(e["topic"]) for e in blocked)
+
+
+# --------------------------------------------------------------------------- #
+# Parent lock (password needed before a child's device can switch profile / open settings)
+# --------------------------------------------------------------------------- #
+def test_demo_parent_has_a_lock_and_the_right_password_unlocks_it(client):
+    assert client.get("/account/lock", headers=PARENT).json() == {"lock_set": True}
+    right = client.post("/account/lock/verify", headers=PARENT, json={"password": "demo1234"}).json()
+    assert right == {"verified": True, "lock_set": True}
+    wrong = client.post("/account/lock/verify", headers=PARENT, json={"password": "letmein"}).json()
+    assert wrong == {"verified": False, "lock_set": True}
+
+
+def test_lock_password_is_stored_hashed_not_in_plain_text(client):
+    from app import db
+
+    stored = db.get_parent_lock("dev-parent@demo.sg")
+    assert stored.startswith("pbkdf2_sha256$") and "demo1234" not in stored
+
+
+def test_new_parent_has_no_lock_until_they_set_one(client):
+    other = {"Authorization": "Bearer dev:lockparent@example.com"}
+    assert client.get("/account/lock", headers=other).json() == {"lock_set": False}
+    assert client.post("/account/lock/verify", headers=other, json={"password": "anything"}).json() == {
+        "verified": False, "lock_set": False}
+    assert client.put("/account/lock", headers=other, json={"password": "short"}).status_code == 422
+    assert client.put("/account/lock", headers=other, json={"password": "family123"}).json() == {"lock_set": True}
+    assert client.post("/account/lock/verify", headers=other, json={"password": "family123"}).json()["verified"] is True
+    # another parent's password does not unlock this one
+    assert client.post("/account/lock/verify", headers=other, json={"password": "demo1234"}).json()["verified"] is False
+
+
+def test_changing_the_lock_password_needs_the_current_one(client):
+    other = {"Authorization": "Bearer dev:lockchange@example.com"}
+    client.put("/account/lock", headers=other, json={"password": "first-pass"})
+    assert client.put("/account/lock", headers=other, json={"password": "second-pass"}).status_code == 403
+    assert client.put("/account/lock", headers=other,
+                      json={"password": "second-pass", "current_password": "wrong-one"}).status_code == 403
+    ok = client.put("/account/lock", headers=other, json={"password": "second-pass", "current_password": "first-pass"})
+    assert ok.status_code == 200
+    assert client.post("/account/lock/verify", headers=other, json={"password": "second-pass"}).json()["verified"] is True
+
+
+def test_five_wrong_tries_lock_the_parent_out_for_a_minute(client, monkeypatch):
+    from app.routers import account
+
+    other = {"Authorization": "Bearer dev:lockout@example.com"}
+    client.put("/account/lock", headers=other, json={"password": "right-pass"})
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(account, "_now", lambda: clock["t"])
+    for _ in range(5):
+        assert client.post("/account/lock/verify", headers=other, json={"password": "nope"}).json()["verified"] is False
+    blocked = client.post("/account/lock/verify", headers=other, json={"password": "right-pass"})
+    assert blocked.status_code == 429          # even the right password waits out the lock-out
+    clock["t"] += 61
+    assert client.post("/account/lock/verify", headers=other, json={"password": "right-pass"}).json()["verified"] is True
+
+
+def test_lock_endpoints_need_a_signed_in_parent(client):
+    assert client.post("/account/lock/verify", json={"password": "demo1234"}).status_code == 401
+    assert client.get("/account/lock").status_code == 401
+
+
+# --------------------------------------------------------------------------- #
+# "scary" words are blocked for under-13s, allowed for teens
+# --------------------------------------------------------------------------- #
+def test_scary_words_are_blocked_for_young_children_but_not_teens(client):
+    for word in ("scary", "creepy stories", "gory films"):
+        assert recommender.unsafe_category(word, 7) == "scary", word
+        assert recommender.unsafe_category(word, 12) == "scary", word
+        assert recommender.unsafe_category(word, 14) is None, word
+    assert _chat(client, "child-amelia", "scary")["safety"]["category"] == "scary"
+    assert _chat(client, "child-zara", "scary")["safety"]["blocked"] is False

@@ -73,6 +73,8 @@ class Settings:
     session_secret: str = os.getenv("SESSION_SECRET", "dev-only-change-me")
     admin_email: str = os.getenv("ADMIN_EMAIL", "admin@agesafe.sg")
     admin_password: str = os.getenv("ADMIN_PASSWORD", "Admin123!")
+    # Parent lock password given to the seeded demo parents (demo/dev mode only).
+    demo_parent_password: str = os.getenv("DEMO_PARENT_PASSWORD", "demo1234")
     session_cookie: str = "admin_session"
     session_max_age: int = _int("SESSION_MAX_AGE", 60 * 60 * 8)
 

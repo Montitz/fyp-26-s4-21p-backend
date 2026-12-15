@@ -65,7 +65,7 @@ def test_invalid_token_is_401(client):
 def test_account_me_creates_parent_and_returns_meta(client):
     payload = client.get("/account/me", headers=PARENT).json()
     assert payload["parent"]["email"] == "parent@demo.sg"
-    assert payload["children_count"] == 2
+    assert payload["children_count"] == 3
     assert "sensitivity_categories" in payload["meta"]
     assert payload["meta"]["active_model"] == "rec-v1.2.0"
 
@@ -375,8 +375,8 @@ def test_admin_model_retrain_and_activate(admin_client):
 def test_admin_users_include_children(admin_client):
     payload = admin_client.get("/admin/api/users").json()
     demo = next(user for user in payload["users"] if user["email"] == "parent@demo.sg")
-    assert demo["children_count"] == 2
-    assert len(demo["children"]) == 2
+    assert demo["children_count"] == 3
+    assert len(demo["children"]) == 3
 
 
 # --------------------------------------------------------------------------- #
@@ -488,3 +488,40 @@ def test_book_links_search_title_and_author_and_videos_have_no_nlb_link():
     assert "search?q=Matilda%20Roald%20Dahl" in open_library and "language=eng" in open_library
     assert all("nlb" not in item["external_links"] for item in CATALOGUE if item["type"] == "video")
     assert all("?q=" not in item["external_links"].get("nlb", "") for item in CATALOGUE)
+
+
+# --------------------------------------------------------------------------- #
+# Teen catalogue and the teen demo profile
+# --------------------------------------------------------------------------- #
+def test_every_age_from_6_to_16_has_enough_items():
+    from app.seed import CATALOGUE
+
+    for age in range(6, 17):
+        count = sum(1 for item in CATALOGUE if item["age_min"] <= age <= item["age_max"])
+        assert count >= 10, (age, count)
+
+
+def test_age_bands_cover_teens():
+    assert recommender.band_for_age(14) == "12-14"
+    assert recommender.band_for_age(15) == "15-17"
+    assert recommender.band_for_age(17) == "15-17"
+
+
+def test_demo_parent_has_a_teen_profile(client):
+    children = client.get("/children", headers=PARENT).json()
+    teen = next(c for c in (children["children"] if isinstance(children, dict) else children) if c["name"] == "Zara")
+    assert teen["age"] == 14 and teen["age_band"] == "12-14"
+
+
+def test_teen_and_young_child_get_different_picks_for_the_same_request():
+    young = {r["id"] for r in _recs("space", age=7, depth=2)["recommendations"]}
+    teen = {r["id"] for r in _recs("space", age=14, depth=2)["recommendations"]}
+    assert young and teen and young != teen
+    assert "bk-enders-game" in teen or "vd-crashcourse-astronomy" in teen or "bk-hitchhikers-guide" in teen
+    assert not {"bk-enders-game", "bk-hitchhikers-guide"} & young
+
+
+def test_teen_coding_request_finds_teen_coding_items():
+    titles = {r["title"] for r in _recs("coding", age=14)["recommendations"]}
+    assert {"Crash Course: Computer Science", "Automate the Boring Stuff with Python"} <= titles
+    assert "Code.org: Dance Party" not in titles

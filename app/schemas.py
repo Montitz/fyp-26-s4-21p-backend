@@ -13,6 +13,15 @@ class ParentUpdate(BaseModel):
     display_name: str = Field(default="", max_length=80)
 
 
+class LockVerify(BaseModel):
+    password: str = Field(min_length=1, max_length=128)
+
+
+class LockSet(BaseModel):
+    password: str = Field(min_length=6, max_length=128)
+    current_password: str | None = Field(default=None, max_length=128)
+
+
 class OutputPreferences(BaseModel):
     max_recommendations: int = Field(default=5, ge=1, le=10)
     display_mode: Literal["summary", "title"] = "summary"

@@ -15,6 +15,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import secrets
 import logging
 import time
 from dataclasses import dataclass
@@ -137,3 +138,29 @@ def check_admin_credentials(email: str, password: str) -> bool:
     return hmac.compare_digest(email, settings.admin_email.lower()) and hmac.compare_digest(
         password, settings.admin_password
     )
+
+
+# --------------------------------------------------------------------------- #
+# Parent lock password (profile switching / settings on a child's device)
+# --------------------------------------------------------------------------- #
+_LOCK_ITERATIONS = 200_000
+
+
+def hash_lock_password(password: str) -> str:
+    """PBKDF2-SHA256 with a random salt, stored as ``pbkdf2_sha256$iterations$salt$hash``."""
+    salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, _LOCK_ITERATIONS)
+    return f"pbkdf2_sha256${_LOCK_ITERATIONS}${salt.hex()}${digest.hex()}"
+
+
+def check_lock_password(password: str, stored: str | None) -> bool:
+    if not stored:
+        return False
+    try:
+        scheme, iterations, salt_hex, hash_hex = stored.split("$")
+        if scheme != "pbkdf2_sha256":
+            return False
+        digest = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt_hex), int(iterations))
+    except (ValueError, TypeError):
+        return False
+    return hmac.compare_digest(digest.hex(), hash_hex)

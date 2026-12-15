@@ -30,6 +30,12 @@ CREATE TABLE IF NOT EXISTS parents (
     last_seen_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS parent_locks (
+    parent_id TEXT PRIMARY KEY REFERENCES parents(id) ON DELETE CASCADE,
+    password_hash TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS children (
     id TEXT PRIMARY KEY,
     parent_id TEXT NOT NULL REFERENCES parents(id) ON DELETE CASCADE,
@@ -245,6 +251,7 @@ def init_db() -> None:
     _drop_generated_video_nlb_links()
     if settings.seed_demo_data:
         _seed_demo()
+        _seed_demo_locks()
 
 
 def _seed_catalogue() -> None:
@@ -367,9 +374,39 @@ def _seed_demo() -> None:
                 )
 
 
+def _seed_demo_locks() -> None:
+    """Give the seeded demo parents a known lock password so the profile lock can be demonstrated."""
+    from .security import hash_lock_password
+
+    with get_conn() as conn:
+        for parent in DEMO_PARENTS:
+            exists = conn.execute("SELECT 1 FROM parents WHERE id = ?", (parent["uid"],)).fetchone()
+            has_lock = conn.execute("SELECT 1 FROM parent_locks WHERE parent_id = ?", (parent["uid"],)).fetchone()
+            if exists and not has_lock:
+                conn.execute(
+                    "INSERT INTO parent_locks (parent_id, password_hash, updated_at) VALUES (?,?,?)",
+                    (parent["uid"], hash_lock_password(settings.demo_parent_password), now_iso()),
+                )
+
+
 # --------------------------------------------------------------------------- #
 # Parents
 # --------------------------------------------------------------------------- #
+def get_parent_lock(parent_id: str) -> str | None:
+    with get_conn() as conn:
+        row = conn.execute("SELECT password_hash FROM parent_locks WHERE parent_id = ?", (parent_id,)).fetchone()
+        return row["password_hash"] if row else None
+
+
+def set_parent_lock(parent_id: str, password_hash: str) -> None:
+    with get_conn() as conn:
+        conn.execute(
+            "INSERT INTO parent_locks (parent_id, password_hash, updated_at) VALUES (?,?,?)"
+            " ON CONFLICT(parent_id) DO UPDATE SET password_hash = excluded.password_hash, updated_at = excluded.updated_at",
+            (parent_id, password_hash, now_iso()),
+        )
+
+
 def upsert_parent(uid: str, email: str, display_name: str = "") -> dict:
     """Create the parent on first sight, otherwise just refresh ``last_seen_at``.
 

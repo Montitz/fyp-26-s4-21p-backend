@@ -581,3 +581,35 @@ def test_plurals_and_inflections_of_unsafe_words_are_blocked_but_innocent_words_
         assert recommender.unsafe_category(text, 8) == "violence", text
     for text in ("shooting stars", "killer whales", "skills for school", "gunpowder tea"):
         assert recommender.unsafe_category(text, 8) is None, text
+
+
+# --------------------------------------------------------------------------- #
+# Admin dashboard: unsafe requests
+# --------------------------------------------------------------------------- #
+def test_admin_stats_include_blocked_requests(client, admin_client):
+    before = admin_client.get("/admin/api/stats").json()
+    _chat(client, "child-amelia", "tell me about knives")
+    _chat(client, "child-zara", "I want to die")
+    after = admin_client.get("/admin/api/stats").json()
+    assert after["blocked_total"] == before["blocked_total"] + 2
+    assert after["blocked_wellbeing"] == before["blocked_wellbeing"] + 1
+    categories = {row["category"] for row in after["blocked_by_category"]}
+    assert {"violence", "self_harm"} <= categories
+    latest = after["recent_blocked"][0]
+    assert latest["child"] == "Zara" and latest["age"] == 14 and latest["category"] == "self_harm"
+    assert after["blocked_by_child"] and after["blocked_by_child"][0]["count"] >= 1
+    assert 0 < after["blocked_rate"] < 100
+
+
+def test_admin_dashboard_shows_the_unsafe_requests_card(client, admin_client):
+    _chat(client, "child-jun", "guns")
+    html = admin_client.get("/admin").text
+    assert "Unsafe requests blocked" in html and "Recent blocked requests" in html
+    assert "Wellbeing flags" in html
+
+
+def test_demo_data_has_a_few_blocked_requests_for_a_fresh_dashboard():
+    from app.seed import build_demo_events
+
+    blocked = [e for e in build_demo_events() if e["kind"] == "safety_block"]
+    assert blocked and all(recommender.unsafe_category(e["topic"]) for e in blocked)

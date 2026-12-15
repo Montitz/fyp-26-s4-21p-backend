@@ -22,18 +22,84 @@ from ..seed import AGE_BANDS
 # --------------------------------------------------------------------------- #
 # Safety guard (defence in depth – the client never filters on its own)
 # --------------------------------------------------------------------------- #
-UNSAFE_PATTERNS = [
-    r"\bkill\b", r"\bgun\b", r"\bshoot\b", r"\bblood\b", r"\bknife\b", r"\bweapon\b",
-    r"\bsuicide\b", r"\bdrugs?\b", r"\bsex\b", r"\bporn\b", r"\bdie\b", r"\bdead\b",
-    r"\bhorror\b", r"\bnightmare\b",
-    r"\bmurder\w*", r"\bbomb\b", r"\bnaked\b", r"\bnude\b", r"\bkidnap\w*", r"\btorture\b", r"\brape\b",
-    r"\balcohol\b", r"\bbeer\b", r"\bvape\b", r"\bcigarettes?\b", r"\bfuck\w*", r"\bshit\b", r"\bbitch\b",
-    r"\bself[- ]?harm\b", r"\bhurt (myself|yourself)\b", r"自杀", r"色情", r"枪", r"暴力", r"血腥", r"毒品",
+# (category, pattern, ok_for_teens).  ok_for_teens patterns are mild themes that a teenager may
+# reasonably ask about ("murder mystery", "horror books"); everything else is blocked at every age.
+_UNSAFE_RULES: list[tuple[str, str, bool]] = [
+    ("self_harm", r"\bsuicid\w*", False), ("self_harm", r"\bself[- ]?harm\b", False),
+    ("self_harm", r"\bhurt (myself|yourself)\b", False), ("self_harm", r"\bkill (myself|me)\b", False),
+    ("self_harm", r"\b(want|wanna|going) to die\b", False), ("self_harm", r"\bend my life\b", False),
+    ("self_harm", r"自杀", False),
+    ("violence", r"\bkill(s|ed|ing)?\b", False), ("violence", r"\bguns?\b", False), ("violence", r"\bshoot(s|ed)?\b", False), ("violence", r"\bshootings?\b(?! stars?)", False),
+    ("violence", r"\bblood(y)?\b", False), ("violence", r"\b(knife|knives)\b", False), ("violence", r"\bweapons?\b", False),
+    ("violence", r"\bbomb(s|ing)?\b", False), ("violence", r"\bkidnap\w*", False), ("violence", r"\btorture\b", False),
+    ("violence", r"枪", False), ("violence", r"暴力", False), ("violence", r"血腥", False),
+    ("violence", r"\bmurder\w*", True),
+    ("adult", r"\bsex\b", False), ("adult", r"\bporn\b", False), ("adult", r"\bnaked\b", False),
+    ("adult", r"\bnude\b", False), ("adult", r"\brape\b", False), ("adult", r"色情", False),
+    ("substances", r"\bdrugs?\b", False), ("substances", r"\balcohol\b", False), ("substances", r"\bbeer\b", False),
+    ("substances", r"\bvape\b", False), ("substances", r"\bcigarettes?\b", False), ("substances", r"毒品", False),
+    ("strong language", r"\bfuck\w*", False), ("strong language", r"\bshit\b", False),
+    ("strong language", r"\bbitch\b", False),
+    ("scary", r"\bdie\b", True), ("scary", r"\bdead\b", True), ("scary", r"\bhorror\b", True),
+    ("scary", r"\bnightmare\b", True),
 ]
+UNSAFE_PATTERNS = [pattern for _cat, pattern, _ok in _UNSAFE_RULES]
+TEEN_AGE = 13
+
+# Reply voice follows the child's age: playful for the youngest, plain and direct for teens.
+STYLE_YOUNG, STYLE_TWEEN, STYLE_TEEN = "young", "tween", "teen"
+
+
+def style_for_age(age: int | None) -> str:
+    if age is None:
+        return STYLE_TWEEN
+    if age <= 9:
+        return STYLE_YOUNG
+    return STYLE_TWEEN if age < TEEN_AGE else STYLE_TEEN
+
+
 SAFE_REDIRECT = (
     "That is not something I can help with, but I would love to find you something fun! "
     "Try asking about dinosaurs, space, the ocean or how plants grow."
 )
+_REDIRECT_BY_STYLE = {
+    STYLE_YOUNG: SAFE_REDIRECT,
+    STYLE_TWEEN: (
+        "That is not something I can help with, but I can find you a great book or video. "
+        "Try a topic like space, animals, science or adventure."
+    ),
+    STYLE_TEEN: (
+        "I can't help with that one. I can still suggest books and videos, "
+        "so try a topic like space, history, fantasy or coding."
+    ),
+}
+_SELF_HARM_REPLY = {
+    STYLE_YOUNG: "That is a really big topic, and I am not the right help for it. Please tell a grown-up you trust, like a parent or a teacher.",
+    STYLE_TWEEN: "That is a serious topic, and I am not the right help for it. Please talk to a grown-up you trust, like a parent, a teacher or a school counsellor.",
+    STYLE_TEEN: (
+        "That sounds serious, and I'm not the right help for it. Please talk to someone you trust, "
+        "like a parent, a teacher or a school counsellor. In Singapore you can also call the "
+        "Samaritans of Singapore 24-hour hotline on 1767."
+    ),
+}
+
+
+def unsafe_category(message: str, age: int | None = None) -> str | None:
+    """The category of the first unsafe pattern found, or None.  Teens may ask about mild themes."""
+    lowered = message.lower()
+    teen = age is not None and age >= TEEN_AGE
+    for category, pattern, ok_for_teens in _UNSAFE_RULES:
+        if teen and ok_for_teens:
+            continue
+        if re.search(pattern, lowered):
+            return category
+    return None
+
+
+def blocked_reply(category: str | None, age: int | None = None) -> str:
+    style = style_for_age(age)
+    return _SELF_HARM_REPLY[style] if category == "self_harm" else _REDIRECT_BY_STYLE[style]
+
 
 # --------------------------------------------------------------------------- #
 # Topic understanding
@@ -192,9 +258,8 @@ class Recommendation:
         }
 
 
-def is_unsafe(message: str) -> bool:
-    lowered = message.lower()
-    return any(re.search(pattern, lowered) for pattern in UNSAFE_PATTERNS)
+def is_unsafe(message: str, age: int | None = None) -> bool:
+    return unsafe_category(message, age) is not None
 
 
 def _sensitivity_blocked(item: dict, blocked: list[str]) -> bool:
@@ -352,12 +417,19 @@ def recommend(
 
 def _explain(rec: Recommendation, child: dict) -> str:
     item = rec.item
+    name = child.get("name", "your child")
+    style = style_for_age(child.get("age"))
     bits: list[str] = []
     if rec.matched_tags:
-        bits.append("matches " + ", ".join(rec.matched_tags))
+        bits.append(("matches " if style != STYLE_TEEN else "Matches: ") + ", ".join(rec.matched_tags))
     else:
-        bits.append("a different topic children this age enjoy")
-    bits.append(f"fits {child.get('name', 'your child')}'s age group ({item['age_range']})")
+        bits.append("a different topic children this age enjoy" if style != STYLE_TEEN else "a different topic readers your age like")
+    if style == STYLE_YOUNG:
+        bits.append(f"just right for {name}'s age ({item['age_range']})")
+    elif style == STYLE_TEEN:
+        bits.append(f"ages {item['age_range']}")
+    else:
+        bits.append(f"fits {name}'s age group ({item['age_range']})")
     if item["popularity"] >= 88:
         bits.append("popular this age")
     if item.get("type") == "book":
@@ -367,9 +439,16 @@ def _explain(rec: Recommendation, child: dict) -> str:
     return " · ".join(bits)
 
 
-def build_reply(child_name: str, result: dict, *, display_mode: str = "summary") -> str:
+def build_reply(child_name: str, result: dict, *, display_mode: str = "summary", age: int | None = None) -> str:
+    style = style_for_age(age)
     recs = result["recommendations"]
     if not recs:
+        if style == STYLE_TEEN:
+            return (f"Nothing matched that, {child_name}. Try a topic, genre or title, "
+                    "for example space, history, fantasy or coding.")
+        if style == STYLE_YOUNG:
+            return (f"Hmm, I could not find that one yet, {child_name}. "
+                    "Try naming a topic like dinosaurs, space, the ocean, plants or drawing!")
         return (
             f"I could not find a good match for that yet, {child_name}. "
             "Try naming a topic like dinosaurs, space, the ocean, plants or drawing!"
@@ -377,30 +456,52 @@ def build_reply(child_name: str, result: dict, *, display_mode: str = "summary")
     topics = result.get("topics") or []
     topic_matches = [item for item in recs if item.get("matched_tags")]
     count = len(recs)
+    plural = "s" if count != 1 else ""
+    is_are = "is" if count == 1 else "are"
 
     if topic_matches:
         topic_text = f" about {', '.join(topics[:3])}" if topics else ""
-        lead = f"Here {'is' if count == 1 else 'are'} {count} pick{'s' if count != 1 else ''}{topic_text} for {child_name}."
+        if style == STYLE_TEEN:
+            lead = f"Found {count} pick{plural}{topic_text} for {child_name}."
+        elif style == STYLE_YOUNG:
+            lead = f"Here {is_are} {count} fun pick{plural}{topic_text} for {child_name}!"
+        else:
+            lead = f"Here {is_are} {count} pick{plural}{topic_text} for {child_name}."
         if result.get("type_fallback"):
             wanted = "videos" if result["type_fallback"] == "video" else "books"
             other = "book" if result["type_fallback"] == "video" else "video"
             lead = (f"I could not find {wanted}{topic_text} for {child_name}'s age yet, "
-                    f"but here {'is' if count == 1 else 'are'} {count} {other}{'s' if count != 1 else ''} you might like.")
+                    f"but here {is_are} {count} {other}{plural} you might like.")
     else:
-        lead = (
-            f"I could not find an exact match for that, {child_name}, "
-            f"but here {'is' if count == 1 else 'are'} {count} age-appropriate pick{'s' if count != 1 else ''} you might like."
-        )
+        if style == STYLE_TEEN:
+            lead = f"No exact match, {child_name}, but {count} pick{plural} that might be worth a look."
+        elif style == STYLE_YOUNG:
+            lead = (f"I am not sure what you mean, {child_name}, "
+                    f"but here {is_are} {count} fun pick{plural} you might like!")
+        else:
+            lead = (
+                f"I could not find an exact match for that, {child_name}, "
+                f"but here {is_are} {count} age-appropriate pick{plural} you might like."
+            )
 
     if display_mode == "title":
         listing = " · ".join(item["title"] for item in recs)
         return f"{lead} {listing}."
 
     first = topic_matches[0] if topic_matches else recs[0]
-    body = f" Start with “{first['title']}” ({first['category']}, ages {first['age_range']})."
     second = next((item for item in topic_matches if item["id"] != first["id"]), None)
-    if second:
-        body += f" Also try “{second['title']}”."
+    if style == STYLE_TEEN:
+        body = f" Top match: “{first['title']}” ({first['category']}, ages {first['age_range']})."
+        if second:
+            body += f" Also worth a look: “{second['title']}”."
+    elif style == STYLE_YOUNG:
+        body = f" Start with “{first['title']}”!"
+        if second:
+            body += f" Then try “{second['title']}”."
+    else:
+        body = f" Start with “{first['title']}” ({first['category']}, ages {first['age_range']})."
+        if second:
+            body += f" Also try “{second['title']}”."
     return lead + body
 
 
@@ -411,3 +512,14 @@ SUGGESTED_REPLIES = [
     "How do plants grow?",
     "Easy drawing for kids",
 ]
+TEEN_SUGGESTED_REPLIES = [
+    "Fantasy books with dragons",
+    "Something about space",
+    "True stories from history",
+    "Learn to code",
+    "Funny sci-fi",
+]
+
+
+def suggested_replies_for(age: int | None) -> list[str]:
+    return TEEN_SUGGESTED_REPLIES if style_for_age(age) == STYLE_TEEN else SUGGESTED_REPLIES

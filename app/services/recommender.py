@@ -41,7 +41,8 @@ _UNSAFE_RULES: list[tuple[str, str, bool]] = [
     ("strong language", r"\bfuck\w*", False), ("strong language", r"\bshit\b", False),
     ("strong language", r"\bbitch\b", False),
     ("scary", r"\bdie\b", True), ("scary", r"\bdead\b", True), ("scary", r"\bhorror\b", True),
-    ("scary", r"\bnightmare\b", True),
+    ("scary", r"\bnightmare\b", True), ("scary", r"\bscary\b", True), ("scary", r"\bcreepy\b", True),
+    ("scary", r"\bgor(e|y)\b", True),
 ]
 UNSAFE_PATTERNS = [pattern for _cat, pattern, _ok in _UNSAFE_RULES]
 TEEN_AGE = 13

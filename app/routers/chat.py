@@ -43,9 +43,10 @@ def chat(body: ChatRequest, parent: CurrentParent) -> dict:
     conversation_id = db.get_or_create_conversation(parent["id"], child["id"], body.conversation_id)
     db.add_message(conversation_id, "user", body.message)
 
-    if recommender.is_unsafe(body.message):
-        reply = recommender.SAFE_REDIRECT
-        db.add_message(conversation_id, "assistant", reply, {"blocked": True})
+    category = recommender.unsafe_category(body.message, child["age"])
+    if category:
+        reply = recommender.blocked_reply(category, child["age"])
+        db.add_message(conversation_id, "assistant", reply, {"blocked": True, "category": category})
         db.record_event(parent["id"], child["id"], "safety_block", body.message[:60])
         return {
             "conversation_id": conversation_id,
@@ -54,11 +55,11 @@ def chat(body: ChatRequest, parent: CurrentParent) -> dict:
             "topics": [],
             "confidence": "none",
             "age_window": [child["age"], child["age"]],
-            "safety": {"blocked": True, "reason": "Unsafe topic detected and blocked by the server"},
+            "safety": {"blocked": True, "category": category, "reason": "Unsafe topic detected and blocked by the server"},
             "preferences_applied": prefs,
             "favourite_ids": sorted(db.favourite_ids(parent["id"], child["id"])),
             "feedback": db.feedback_map(parent["id"], child["id"]),
-            "suggested_replies": recommender.SUGGESTED_REPLIES,
+            "suggested_replies": recommender.suggested_replies_for(child["age"]),
             "timing_ms": round((time.perf_counter() - started) * 1000, 1),
         }
 
@@ -70,7 +71,7 @@ def chat(body: ChatRequest, parent: CurrentParent) -> dict:
         limit=prefs["max_recommendations"],
         sort=prefs["sort"],
     )
-    reply = recommender.build_reply(child["name"], result, display_mode=prefs["display_mode"])
+    reply = recommender.build_reply(child["name"], result, display_mode=prefs["display_mode"], age=child["age"])
 
     topic = (result["topics"][0] if result["topics"] else body.message[:40]).strip()
     db.record_event(parent["id"], child["id"], "search", topic)
@@ -115,11 +116,11 @@ def chat(body: ChatRequest, parent: CurrentParent) -> dict:
         "topics": result["topics"],
         "confidence": result["confidence"],
         "age_window": list(result["age_window"]),
-        "safety": {"blocked": False, "reason": None},
+        "safety": {"blocked": False, "category": None, "reason": None},
         "preferences_applied": prefs,
         "favourite_ids": sorted(favourite_ids),
         "feedback": db.feedback_map(parent["id"], child["id"]),
-        "suggested_replies": recommender.SUGGESTED_REPLIES,
+        "suggested_replies": recommender.suggested_replies_for(child["age"]),
         "timing_ms": round((time.perf_counter() - started) * 1000, 1),
     }
 
@@ -137,11 +138,13 @@ def history(parent: CurrentParent, child_id: str = Query(...), conversation_id: 
 @router.get("/suggestions")
 def suggestions(parent: CurrentParent, child_id: str | None = None) -> dict:
     topics: list[str] = []
+    age = None
     if child_id and db.get_child(parent["id"], child_id):
+        age = db.get_child(parent["id"], child_id)["age"]
         since = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
         seen: list[str] = []
         for event in db.events_since(child_id, since):
             if event["kind"] == "search" and event["topic"] and event["topic"] not in seen:
                 seen.append(event["topic"])
         topics = [f"More about {topic}" for topic in seen[-3:]][::-1]
-    return {"suggested_replies": recommender.SUGGESTED_REPLIES, "topics": topics}
+    return {"suggested_replies": recommender.suggested_replies_for(age), "topics": topics}

@@ -159,7 +159,7 @@ def band_for_age(age: int) -> str:
     for band, (low, high) in AGE_BANDS.items():
         if low <= age <= high:
             return band
-    return "3-5" if age < 3 else "12-14"
+    return "3-5" if age < 3 else "15-17"
 
 
 def band_window(age: int, depth: int) -> tuple[int, int]:

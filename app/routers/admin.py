@@ -88,6 +88,7 @@ def dashboard(request: Request, admin: AdminEmail):
             "parents": parent_rows,
             "max_category": max([row["count"] for row in stats["top_categories"]] + [1]),
             "max_topic": max([row["count"] for row in stats["top_topics"]] + [1]),
+            "max_blocked": max([row["count"] for row in stats["blocked_by_category"]] + [1]),
         },
     )
 

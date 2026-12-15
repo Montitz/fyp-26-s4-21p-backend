@@ -1232,5 +1232,22 @@ def build_demo_events(seed: int = 20240501) -> list[dict]:
                             "created_at": stamp,
                         }
                     )
+    # A few blocked requests so the dashboard's "Unsafe requests" card is not empty on a fresh start.
+    blocked_rng = random.Random(seed + 7)
+    blocked_samples = {
+        "child-amelia": ["scary horror stories", "guns"],
+        "child-jun": ["knives", "horror movies", "guns and blood"],
+        "child-zara": ["vape", "guns"],
+    }
+    known = {child["id"] for child in children}
+    for child_id, topics in blocked_samples.items():
+        if child_id not in known:
+            continue
+        for topic_text in topics:
+            stamp = (now - timedelta(days=blocked_rng.randint(0, 9), minutes=blocked_rng.randint(5, 900))).isoformat()
+            events.append(
+                {"parent_id": None, "child_id": child_id, "kind": "safety_block",
+                 "topic": topic_text, "item_id": None, "created_at": stamp}
+            )
     events.sort(key=lambda e: e["created_at"])
     return events

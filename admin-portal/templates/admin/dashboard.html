@@ -35,6 +35,64 @@
   </article>
 </section>
 
+<section class="grid grid-2" id="unsafe-requests">
+  <article class="card">
+    <div class="card-head">
+      <h2>Unsafe requests blocked</h2>
+      <span class="badge {{ 'badge-danger' if stats.blocked_7d else 'badge-active' }}">{{ stats.blocked_7d }} in the last 7 days</span>
+    </div>
+    <div class="card-body stack">
+      <div class="metric-grid" style="grid-template-columns: repeat(3, 1fr)">
+        <div class="metric"><div class="metric-label">All time</div><div class="metric-value">{{ stats.blocked_total }}</div></div>
+        <div class="metric"><div class="metric-label">Share of requests</div><div class="metric-value">{{ stats.blocked_rate }}%</div></div>
+        <div class="metric"><div class="metric-label">Wellbeing flags</div><div class="metric-value">{{ stats.blocked_wellbeing }}</div></div>
+      </div>
+      {% if stats.blocked_by_category %}
+      <div class="bar-list">
+        {% for row in stats.blocked_by_category %}
+        <div class="bar-row">
+          <span class="label">{{ 'Wellbeing' if row.category == 'self_harm' else row.category|capitalize }}</span>
+          <div class="bar-track"><div class="bar-fill peach" style="width: {{ (row.count / max_blocked * 100)|round|int }}%"></div></div>
+          <span class="value">{{ row.count }}</span>
+        </div>
+        {% endfor %}
+      </div>
+      <div class="row wrap">
+        <span class="small muted">Most blocked:</span>
+        {% for child in stats.blocked_by_child %}
+          <span class="chip">{{ child.avatar }} {{ child.name }}{% if child.age %} · {{ child.age }}{% endif %} · {{ child.count }}</span>
+        {% endfor %}
+      </div>
+      {% else %}
+      <div class="empty"><span class="empty-emoji">🛡️</span>No unsafe requests have been blocked yet.</div>
+      {% endif %}
+    </div>
+  </article>
+
+  <article class="card">
+    <div class="card-head"><h2>Recent blocked requests</h2></div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Child</th><th>Request</th><th>Category</th><th>UTC</th></tr>
+        </thead>
+        <tbody>
+          {% for row in stats.recent_blocked %}
+          <tr>
+            <td style="white-space: nowrap"><strong>{{ row.child }}</strong>{% if row.age %} <span class="small muted">· {{ row.age }}</span>{% endif %}</td>
+            <td>{{ row.text }}</td>
+            <td><span class="badge {{ 'badge-danger' if row.category == 'self_harm' else 'badge-candidate' }}">{{ 'Wellbeing' if row.category == 'self_harm' else row.category|capitalize }}</span></td>
+            <td class="small muted">{{ row.when[5:16]|replace('T', ' ') }}</td>
+          </tr>
+          {% else %}
+          <tr><td colspan="4"><div class="empty"><span class="empty-emoji">✅</span>Nothing blocked yet.</div></td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </article>
+</section>
+
 <section class="grid grid-2">
   <article class="card">
     <div class="card-head">

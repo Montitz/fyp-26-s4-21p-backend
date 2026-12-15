@@ -12,7 +12,7 @@ import os
 import sqlite3
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Iterator
 
 from .config import settings
@@ -845,6 +845,59 @@ def list_retrain_jobs(limit: int = 10) -> list[dict]:
 # --------------------------------------------------------------------------- #
 # Admin statistics
 # --------------------------------------------------------------------------- #
+def safety_stats() -> dict:
+    """Unsafe requests the server blocked, for the admin dashboard.
+
+    The category is worked out from the stored text, so older events and seeded demo events
+    are classified the same way as new ones.
+    """
+    from .services.recommender import unsafe_category
+
+    week_ago = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
+    with get_conn() as conn:
+        blocked = conn.execute(
+            "SELECT e.topic, e.created_at, e.child_id, c.name AS child_name, c.age AS child_age, c.avatar AS child_avatar"
+            " FROM events e LEFT JOIN children c ON c.id = e.child_id"
+            " WHERE e.kind = 'safety_block' ORDER BY e.created_at DESC"
+        ).fetchall()
+        searches = conn.execute("SELECT COUNT(*) AS c FROM events WHERE kind = 'search'").fetchone()["c"]
+    by_category: dict[str, int] = {}
+    by_child: dict[str, dict] = {}
+    recent: list[dict] = []
+    for row in blocked:
+        category = unsafe_category(row["topic"]) or "other"
+        by_category[category] = by_category.get(category, 0) + 1
+        entry = by_child.setdefault(
+            row["child_id"],
+            {"name": row["child_name"] or "Deleted profile", "age": row["child_age"], "avatar": row["child_avatar"] or "👤", "count": 0},
+        )
+        entry["count"] += 1
+        if len(recent) < 6:
+            recent.append(
+                {
+                    "when": row["created_at"],
+                    "child": row["child_name"] or "Deleted profile",
+                    "age": row["child_age"],
+                    "avatar": row["child_avatar"] or "👤",
+                    "text": row["topic"],
+                    "category": category,
+                }
+            )
+    total = len(blocked)
+    return {
+        "blocked_total": total,
+        "blocked_7d": sum(1 for row in blocked if row["created_at"] >= week_ago),
+        "blocked_rate": round(total / (total + searches) * 100, 1) if (total + searches) else 0.0,
+        "blocked_wellbeing": by_category.get("self_harm", 0),
+        "blocked_by_category": [
+            {"category": name, "count": count}
+            for name, count in sorted(by_category.items(), key=lambda kv: kv[1], reverse=True)
+        ],
+        "blocked_by_child": sorted(by_child.values(), key=lambda e: e["count"], reverse=True)[:5],
+        "recent_blocked": recent,
+    }
+
+
 def admin_stats() -> dict:
     with get_conn() as conn:
         parents = conn.execute("SELECT COUNT(*) AS c FROM parents").fetchone()["c"]
@@ -868,6 +921,7 @@ def admin_stats() -> dict:
             " GROUP BY topic ORDER BY c DESC LIMIT 8"
         ).fetchall()
     return {
+        **safety_stats(),
         "parents": parents,
         "children": children,
         "catalogue_items": items,

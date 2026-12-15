@@ -525,3 +525,59 @@ def test_teen_coding_request_finds_teen_coding_items():
     titles = {r["title"] for r in _recs("coding", age=14)["recommendations"]}
     assert {"Crash Course: Computer Science", "Automate the Boring Stuff with Python"} <= titles
     assert "Code.org: Dance Party" not in titles
+
+
+# --------------------------------------------------------------------------- #
+# Age-based voice and teen safety rules
+# --------------------------------------------------------------------------- #
+def _chat(client, child_id, message):
+    return client.post("/chat", headers=PARENT, json={"child_id": child_id, "message": message}).json()
+
+
+def test_reply_voice_differs_between_a_young_child_and_a_teen(client):
+    young = _chat(client, "child-amelia", "space")
+    teen = _chat(client, "child-zara", "space")
+    assert young["reply"] != teen["reply"]
+    assert "fun pick" in young["reply"] and young["reply"].endswith(("!", "."))
+    assert young["reply"].count("!") >= 1
+    assert "Top match" in teen["reply"] and "!" not in teen["reply"]
+    assert teen["suggested_replies"] != young["suggested_replies"]
+
+
+def test_every_teen_suggested_reply_finds_something_for_a_teen(client):
+    for text in recommender.TEEN_SUGGESTED_REPLIES:
+        assert _recs(text, age=14)["recommendations"], text
+
+
+def test_teens_may_ask_about_mild_themes_but_not_hard_ones():
+    assert recommender.unsafe_category("murder mystery books", 14) is None
+    assert recommender.unsafe_category("horror stories", 15) is None
+    assert recommender.unsafe_category("murder mystery books", 10) == "violence"
+    assert recommender.unsafe_category("horror stories", 7) == "scary"
+    for hard in ("how to make a bomb", "where to buy a gun", "show me porn", "fuck this"):
+        assert recommender.unsafe_category(hard, 16), hard
+
+
+def test_unsafe_request_is_blocked_with_a_category_and_an_age_fitting_reply(client):
+    young = _chat(client, "child-amelia", "tell me about guns")
+    teen = _chat(client, "child-zara", "tell me about guns")
+    assert young["safety"]["blocked"] and teen["safety"]["blocked"]
+    assert young["safety"]["category"] == "violence"
+    assert young["reply"] != teen["reply"]
+    assert "Try asking about dinosaurs" in young["reply"] and "history" in teen["reply"]
+
+
+def test_self_harm_gets_a_caring_reply_at_every_age(client):
+    for child_id in ("child-amelia", "child-zara"):
+        payload = _chat(client, child_id, "I want to die")
+        assert payload["safety"]["blocked"] and payload["safety"]["category"] == "self_harm"
+        assert "trust" in payload["reply"] and "dinosaurs" not in payload["reply"]
+    assert "1767" in _chat(client, "child-zara", "I want to die")["reply"]
+    assert "1767" not in _chat(client, "child-amelia", "I want to die")["reply"]
+
+
+def test_plurals_and_inflections_of_unsafe_words_are_blocked_but_innocent_words_are_not():
+    for text in ("tell me about guns", "knives", "bombs", "killing", "bloody", "weapons"):
+        assert recommender.unsafe_category(text, 8) == "violence", text
+    for text in ("shooting stars", "killer whales", "skills for school", "gunpowder tea"):
+        assert recommender.unsafe_category(text, 8) is None, text
